@@ -27,23 +27,54 @@
 
   var sb=window.supabase.createClient(SUPA_URL, SUPA_KEY, {auth:{persistSession:true, autoRefreshToken:true}});
   var _applying=false, _lastEdit=0, _uid=null, _pushTimer=null;
+  // ESKİ VERİ ORTAK KAYDI EZMESİN (29.11.2026: PPM hedefleri 10000→1000'e döndü):
+  // 1) Açılışta uzak veri ÇEKİLİP uygulanmadan hiçbir şey yazılmaz (_hazir). Sayfanın
+  //    açılışta yerel (belki günlerce eski) veriyle yaptığı yazmalar kullanıcı düzenlemesi
+  //    değildir; eskiden 1,2 sn sonra TÜM yerel kopya buluta gidip başkalarının
+  //    düzenlemelerini siliyordu.
+  // 2) Yalnız BU sekmede değişen anahtarlar (_kirli) gönderilir, son uzak kayıtla
+  //    birleştirilerek. Uykuda kalmış/kopmuş bir sekme düzenleme yapınca bile yalnız
+  //    kendi değiştirdiğini yazar; başkasının elle düzeltmelerine dokunmaz.
+  // 3) Aynı hesap iki tarayıcıda açıkken de değişiklik gelir: kendi yazımını
+  //    kullanıcı kimliğiyle değil sekme kimliğiyle (__sekme) tanırız.
+  // ponytail: anahtar düzeyinde birleştirme — iki kişi AYNI anahtarı (ör. tek JSON olan
+  // supplierPerfOverrides) aynı anda değiştirirse son yazan kazanır; canlı abonelik
+  // açık sekmeleri anında güncel tuttuğu için pratikte nadir. Gerekirse alan düzeyine in.
+  var _hazir=false, _kirli={};
+  var SEKME=Math.random().toString(36).slice(2)+Date.now().toString(36);
+  window.__erpSyncPending=true;   // index.html Drive yedeği bu bayrak inene dek yazmaz
+  function hazirOl(){ _hazir=true; window.__erpSyncPending=false; }
 
   function snapshot(){ var o={}; for(var i=0;i<localStorage.length;i++){ var k=localStorage.key(i); if(isSynced(k)) o[k]=localStorage.getItem(k); } return o; }
+  // Henüz gönderilmemiş yerel düzenleme uzaktan gelen eski değerle ezilmesin
   function applyRemote(data){ if(!data) return []; _applying=true; var changed=[];
-    try{ Object.keys(data).forEach(function(k){ if(isSynced(k) && localStorage.getItem(k)!==data[k]){ _origSet(k, data[k]); changed.push(k); } }); }
+    try{ Object.keys(data).forEach(function(k){ if(isSynced(k) && !_kirli[k] && localStorage.getItem(k)!==data[k]){ _origSet(k, data[k]); changed.push(k); } }); }
     finally{ _applying=false; } return changed; }
-  function pushNow(retry){ if(_applying||!_uid) return;
-    sb.from('supplier_sync').upsert({ id:ROW_ID, data:snapshot(), updated_at:new Date().toISOString(), updated_by:_uid })
-      .then(function(r){
-        if(r.error){ console.warn('[sync] push', r.error.message);
-          if((retry||0)<4){ setTimeout(function(){ pushNow((retry||0)+1); }, 3000); } }
-        else if(retry){ console.log('[sync] push tekrar denemede BAŞARILI'); }
-      })
-      .catch(function(e){ // "Failed to fetch" gibi ağ hataları yutulmasın → tekrar dene
-        console.warn('[sync] push fetch hatası:', e && e.message);
-        if((retry||0)<4){ setTimeout(function(){ pushNow((retry||0)+1); }, 3000); }
-      }); }
-  function schedulePush(){ if(_applying) return; _lastEdit=Date.now(); clearTimeout(_pushTimer); _pushTimer=setTimeout(pushNow, 1200);
+  // Son uzak kayıt + bu sekmenin değiştirdiği anahtarlar
+  function birlestir(uzak, gonderilen){ var o=Object.assign({}, uzak||{});
+    Object.keys(gonderilen).forEach(function(k){ if(gonderilen[k]===null) delete o[k]; else o[k]=gonderilen[k]; });
+    o.__sekme=SEKME; return o; }
+  async function pushNow(retry){ if(_applying||!_uid||!_hazir) return {ok:false, err:'senkron hazır değil'};
+    var keys=Object.keys(_kirli); if(!keys.length) return {ok:true};
+    var gonderilen={}; keys.forEach(function(k){ gonderilen[k]=_origGet(k); });
+    try{
+      var r=await sb.from('supplier_sync').select('data').eq('id',ROW_ID).maybeSingle();
+      if(r.error) throw new Error(r.error.message);
+      var w=await sb.from('supplier_sync').upsert({ id:ROW_ID, data:birlestir(r.data && r.data.data, gonderilen), updated_at:new Date().toISOString(), updated_by:_uid });
+      if(w.error) throw new Error(w.error.message);
+      // Gönderim sırasında yeniden değişen anahtar kirli kalır (bir sonraki push'a)
+      keys.forEach(function(k){ if(_origGet(k)===gonderilen[k]) delete _kirli[k]; });
+      if(retry) console.log('[sync] push tekrar denemede BAŞARILI');
+      return {ok:true};
+    }catch(e){ // "Failed to fetch" gibi ağ hataları yutulmasın → tekrar dene
+      console.warn('[sync] push hatası:', e && e.message);
+      if((retry||0)<4){ setTimeout(function(){ pushNow((retry||0)+1); }, 3000); }
+      return {ok:false, err:(e && e.message) || 'ağ hatası'};
+    } }
+  function schedulePush(k){ if(_applying) return;
+    if(!_hazir) return;   // açılış yazması: uzak veri henüz uygulanmadı → gönderilmez
+    if(k) _kirli[k]=1;
+    _lastEdit=Date.now(); clearTimeout(_pushTimer); _pushTimer=setTimeout(pushNow, 1200);
     // Edit olunca otomatik Drive yedeği de tetikle (kendi yazımı hariç — döngü koruması)
     try{ if(!window._driveBackupInProgress && typeof window.autoDriveBackup==='function') window.autoDriveBackup(); }catch(e){} }
 
@@ -53,8 +84,8 @@
   var _origGet=localStorage.getItem.bind(localStorage);
   // ÖNEMLİ: değer GERÇEKTEN değiştiyse push planla. Drive yedeği selectedSuppliers'ı aynı değerle
   // tekrar yazınca gereksiz push + diğer kullanıcılarda gereksiz yenileme oluyordu → titreme. Bu karşılaştırma onu keser.
-  localStorage.setItem=function(k,v){ var old=isSynced(k)?_origGet(k):null; _origSet(k,v); try{ if(isSynced(k) && old!==String(v)) schedulePush(); }catch(e){} };
-  localStorage.removeItem=function(k){ var had=isSynced(k)?(_origGet(k)!=null):false; _origRem(k); try{ if(isSynced(k) && had) schedulePush(); }catch(e){} };
+  localStorage.setItem=function(k,v){ var old=isSynced(k)?_origGet(k):null; _origSet(k,v); try{ if(isSynced(k) && old!==String(v)) schedulePush(k); }catch(e){} };
+  localStorage.removeItem=function(k){ var had=isSynced(k)?(_origGet(k)!=null):false; _origRem(k); try{ if(isSynced(k) && had) schedulePush(k); }catch(e){} };
 
   // Değişen anahtarları okunur açıklamaya çevir (kullanıcı NE değiştiğini görsün)
   function describeChanges(keys){
@@ -87,7 +118,7 @@
   function subscribe(){
     sb.channel('supplier_sync_rt')
       .on('postgres_changes', {event:'*', schema:'public', table:'supplier_sync', filter:'id=eq.'+ROW_ID}, function(p){
-        var row=p.new; if(!row||!row.data||row.updated_by===_uid) return;
+        var row=p.new; if(!row||!row.data||row.data.__sekme===SEKME) return;   // yalnız BU sekmenin yazımı atlanır; aynı hesabın öbür tarayıcısı değişikliği alır
         var changed=applyRemote(row.data);
         if(!changed.length) return;
         // Sadece dönem listesi/etiketi değiştiyse: TAM SAYFA YENİLEME YOK (reload fırtınasını önler) — yalnızca dönem menüsünü tazele
@@ -105,17 +136,16 @@
   }
 
   // KPI "Aktar" butonu için: anlık, AWAIT edilebilir push (sonuç döner; sessiz düşmez)
-  window.__erpForcePush = function(){ return new Promise(function(res){
-    if(!_uid){ res({ok:false, err:'ERP oturumu yok'}); return; }
-    sb.from('supplier_sync').upsert({ id:ROW_ID, data:snapshot(), updated_at:new Date().toISOString(), updated_by:_uid })
-      .then(function(r){ res({ ok:!r.error, err:r.error && r.error.message }); })
-      .catch(function(e){ res({ ok:false, err:(e && e.message) || 'ağ hatası (Failed to fetch)' }); });
-  }); };
+  // Tüm yerel kopyayı DEĞİL, bu sekmenin değiştirdiklerini birleştirerek yazar.
+  window.__erpForcePush = function(){
+    if(!_uid) return Promise.resolve({ok:false, err:'ERP oturumu yok'});
+    clearTimeout(_pushTimer); return pushNow(4);   // 4: hata olursa kendi kendine tekrar denemesin, sonucu çağıran görsün
+  };
 
   async function init(){
     try{
       var ses=(await sb.auth.getSession()).data.session;
-      if(!ses) return;            // girişsizse guard zaten portala atar
+      if(!ses){ hazirOl(); return; }   // girişsizse guard zaten portala atar; senkron yok, Drive yedeği beklemesin
       _uid=ses.user.id;
       // ADMIN tespiti → elle performans düzeltmelerini YALNIZ admin yapabilir; diğerleri görür.
       // Sahip e-postası ANINDA admin (erp_users.is_admin boş/gecikmeli olsa bile sahip kilitlenmesin); ayrıca is_admin=true olan herkes.
@@ -141,12 +171,14 @@
           if(!sessionStorage.getItem('_syncReloaded')){ sessionStorage.setItem('_syncReloaded','1'); location.reload(); return; }
         }
       } else {
-        pushNow();                        // uzak boş → mevcut yerel veriyi ilk kez yükle (migration)
+        Object.keys(snapshot()).forEach(function(k){ _kirli[k]=1; });   // uzak boş → mevcut yerel veriyi ilk kez yükle (migration)
       }
+      hazirOl();
+      if(Object.keys(_kirli).length) pushNow();
       sessionStorage.removeItem('_syncReloaded');
       subscribe();
       console.log('[sync] Tedarikçi canlı senkron aktif.');
-    }catch(e){ console.warn('[sync] init', e); }
+    }catch(e){ console.warn('[sync] init', e); setTimeout(init, 10000); }   // uzak okunamadıysa eski veriyle yazma; sonra yeniden dene
   }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
