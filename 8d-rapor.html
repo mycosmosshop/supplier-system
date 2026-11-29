@@ -3554,11 +3554,16 @@ async function open8dSb(id){
   catch(e){ showAlert('❌ Açılamadı: '+e.message,'error'); }
 }
 // Paylaşımlı kaydı → FR13 Excel (8D şablonu) olarak indir
+// Ek dosyalar (d2.attachments, ~250 KB foto) FR13'te kullanılmıyor; tüm payload'ı çekmek 4+ sn sürüyor,
+// tıklama tepkisiz görünüyordu. Yalnız gereken alanlar çekilir (~6 KB, ~0,2 sn).
+const _FR13_SEL=['_raw','_kapatildi','head','d1','d3','d4','d5','d6','d7','d8'].map(k=>k+':payload->'+k)
+  .concat(['problem','symptom','errorType','errorLocation','riskAssessment','riskDate'].map(k=>'d2_'+k+':payload->d2->'+k)).join(',');
 async function _export8dSbFr13(id){
   try{
-    const r=await fetch(_8D_SUPA+"/rest/v1/dof_8d_reports?id=eq."+id+"&select=payload",{headers:_8dSbH()});
-    const arr=r.ok?await r.json():[]; const doc=arr[0]&&arr[0].payload;
-    if(!doc){ showAlert('❌ Kayıt bulunamadı.','error'); return; }
+    const r=await fetch(_8D_SUPA+"/rest/v1/dof_8d_reports?id=eq."+id+"&select="+_FR13_SEL,{headers:_8dSbH()});
+    const arr=r.ok?await r.json():[]; const row=arr[0];
+    if(!row||(!row.head&&!row._raw)){ showAlert('❌ Kayıt bulunamadı.','error'); return; }
+    const doc={d2:{}}; for(const k in row){ if(k.startsWith('d2_')) doc.d2[k.slice(3)]=row[k]; else if(row[k]!=null) doc[k]=row[k]; }
     await _downloadFr13(_docToFr13(doc));
   }catch(e){ showAlert('❌ FR13 hatası: '+e.message,'error'); }
 }
