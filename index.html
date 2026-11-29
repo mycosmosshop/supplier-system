@@ -5912,7 +5912,25 @@ document.write('<script src="supplier-sync.js?v=' + (((location.search.match(/[?
         }
         
         // Kaydedilmiş lokasyonları al (IndexedDB'den)
+        // LOKASYON ORTAK: lokasyon_<ad> anahtarı canlı senkronla (supplier-sync.js) tüm
+        // kullanıcılara gider. IndexedDB'deki eski kayıt yalnız ortak kayıtta o tedarikçi
+        // için hiç değer yoksa, ortak veri çekildikten SONRA tohum olarak eklenir
+        // (eski bir tarayıcı başkasının girdiği lokasyonu ezmesin).
+        function _lokAnahtar(ad) { return 'lokasyon_' + normalizeName(ad); }
+        function _lokOku(ad) {
+            try { const v = localStorage.getItem(_lokAnahtar(ad)); return v == null ? null : JSON.parse(v); }
+            catch (e) { return null; }
+        }
+        function _lokTohumla(ad, locs) {
+            const k = _lokAnahtar(ad);
+            (function dene() {
+                if (window.__erpSyncPending) { setTimeout(dene, 2000); return; }
+                if (localStorage.getItem(k) == null) localStorage.setItem(k, JSON.stringify(locs));
+            })();
+        }
         function getSavedLocation(supplierName) {
+            const ortak = _lokOku(supplierName);
+            if (Array.isArray(ortak)) return Promise.resolve(ortak);
             return new Promise((resolve, reject) => {
                 if (!db) {
                     resolve([]); // DB hazır değilse boş array döndür
@@ -5928,6 +5946,7 @@ document.write('<script src="supplier-sync.js?v=' + (((location.search.match(/[?
                     request.onsuccess = () => {
                         if (request.result && request.result.locations) {
                             console.log(`📍 ${supplierName} için kaydedilmiş lokasyon: ${request.result.locations.join(', ')}`);
+                            _lokTohumla(supplierName, request.result.locations);
                             resolve(request.result.locations);
                         } else {
                             resolve([]);
@@ -5947,6 +5966,7 @@ document.write('<script src="supplier-sync.js?v=' + (((location.search.match(/[?
         
         // Lokasyonu IndexedDB'ye kaydet
         function saveLokasyonToStorage(supplierName, locations, skipLog = false) {
+            try { localStorage.setItem(_lokAnahtar(supplierName), JSON.stringify(locations || [])); } catch (e) {}   // ortak kayıt
             if (!db) {
                 console.warn('IndexedDB hazır değil, lokasyon kaydedilemedi');
                 return;
@@ -14707,7 +14727,15 @@ document.write('<script src="supplier-sync.js?v=' + (((location.search.match(/[?
             document.getElementById('controls').classList.add('active');
             _applyCustReturnsToResults(); // müşteri totalIade=fiziksel → PPM/sıralama tutarlı
             _reloadCategoryMap();         // kategori (Otomotiv) haritası senkron sonrası tazelensin
-            try { if (!_dokumanOkundu) refreshDocPresence(true); } catch(e){}    // doküman butonu dolgusu (oturumda bir kez)
+            try {
+                if (!_dokumanOkundu) {   // doküman butonu dolgusu (oturumda bir kez)
+                    refreshDocPresence(true);
+                    // Başka kullanıcının yüklediği belgeler de görünsün: Drive'daki hafif belge
+                    // dizinini çek (içerik inmez), sonra düğmeleri yeniden boya. Eskiden yalnız
+                    // doküman matrisi açılınca çekiliyordu; tabloda belge "yok" görünüyordu.
+                    syncDocsIndexFromDrive(false).then(function(n){ if (n) refreshDocPresence(true); }).catch(function(){});
+                }
+            } catch(e){}
             lastFilteredResults = allResults;
             
             // selectedSuppliers Set'ini güncelle (FİLTRE İÇİN ÖNEMLİ!)
