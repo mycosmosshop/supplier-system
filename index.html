@@ -25510,6 +25510,7 @@ function sinifTavaniSebepIki(s){
         }
         function bulutaYazPlanla(gecikme){
             if (!_bulutYazilabilirMi()) return;
+            if (window.__erpSyncPending) return;   // ortak veri henüz çekilmedi: eski yerel liste buluta yazılmasın
             clearTimeout(_bulutYazTimer);
             _bulutYazTimer = setTimeout(function calis(){
                 var kalan = BULUT_EN_AZ_ARA - (Date.now() - _sonBulutYazma);
@@ -25533,6 +25534,10 @@ function sinifTavaniSebepIki(s){
                 // localhost / yerel dosya / önizleme ortamından OTOMATİK yedek YASAK — test verisi gerçek GUNCEL_YEDEK'i ezmesin
                 if (/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname) || location.protocol === 'file:') return;
                 if (window._driveBackupInProgress) return; // kendi yazımı tetiklemesin (döngü koruması)
+                // Canlı senkron açılışta ortak veriyi henüz çekmediyse YAZMA: sayfa önce yereldeki
+                // (günlerce eski olabilen) veriyle açılıyor; bu kopya GUNCEL_YEDEK'e gidince yeni
+                // cihazlar eski veriyle açılıyordu (29.11.2026: PPM hedefleri 10000→1000).
+                if (window.__erpSyncPending) return;
                 if (typeof getDriveSettings === 'function' && getDriveSettings() && typeof uploadDatabaseToDrive === 'function') {
                     clearTimeout(_autoDriveTimer);
                     _autoDriveTimer = setTimeout(function(){ try { uploadDatabaseToDrive(true); } catch(e){ console.warn('Otomatik Drive yedek hatası:', e); } }, 12000);
