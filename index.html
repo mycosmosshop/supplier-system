@@ -19644,20 +19644,25 @@ function sinifTavaniSebepIki(s){
                 hataPuan: n => `IF(L${n}=0,100,IF(K${n}=0,0,MIN(K${n}/L${n},1)*100))`,
                 donus8D:  n => `IF(Q${n}=0,100,MIN(R${n}/Q${n},1)*100)`,
                 // TDP: VDA/denetim puanı varsa denetimli ağırlıklar, yoksa denetimsiz ağırlıklar
-                tdp: n => `ROUNDDOWN(IF(P${n}>0,`
+                // Ağırlıklar recalculateSupplierScore ile AYNI (PR06 Rev04 Tablo 6/12/13): denetimsizde
+                // boşalan VDA %20'si PPM (+10) ve TERMİN (+10)'a gider. Excel eski Rev02 ağırlıklarını
+                // (Termin %20, Hata %15, 8D %10) kullanıyordu → ekrandaki puan/sınıf ile Excel tutmuyordu.
+                tdp: n => `ROUND(IF(P${n}>0,`
                         + `P${n}*0.20+J${n}*0.30+T${n}*0.20+U${n}*0.10+M${n}*0.10+O${n}*0.05+S${n}*0.05,`
-                        + `J${n}*0.40+T${n}*0.20+U${n}*0.10+M${n}*0.15+O${n}*0.05+S${n}*0.10),1)`,
+                        + `J${n}*0.40+T${n}*0.30+U${n}*0.10+M${n}*0.10+O${n}*0.05+S${n}*0.05),1)`,
                 // Sınıf + PR06 sınıf tavanı: Tip A (Otomotiv) tedarikçide IATF yoksa en fazla B,
                 // ISO 9001 de yoksa en fazla C. Belge varlığı N sütunundaki metinden okunur.
                 tavanVar: _tavanVar,
                 tavanNot: n => `IF(${_tavanVar(n)},IF(ISNUMBER(SEARCH("ISO 9001",N${n})),`
                         + `"⚠ Tip A (Otomotiv) tedarikçide geçerli IATF 16949 belgesi yok → sınıf en fazla B (PR06 sınıf tavanı)",`
                         + `"⚠ Tip A (Otomotiv) tedarikçide IATF 16949 ve ISO 9001 belgesi yok → sınıf en fazla C; ancak Genel Müdür onayı ve PL33 sistem geliştirme planı ile çalışılabilir (PR06 sınıf tavanı)"),"")`,
+                // Sınıf YUVARLANMIŞ puandan (89,5 → 90 → A) ve C 60–79 — calculateTedarikcisınıfı /
+                // recalculateSupplierScore ile aynı (Excel'de C ≥ 70 ve yuvarlamasız karşılaştırma vardı).
                 sinif: (n, c) => `IF(${_tavanVar(n)},"⚠ ","")&IF(AND(AN${n}="EVET",ISERROR(SEARCH("IATF",N${n}))),`
                         + `IF(ISNUMBER(SEARCH("ISO 9001",N${n})),`
-                        +   `IF(${c}${n}>=80,"B",IF(${c}${n}>=70,"C","D")),`
-                        +   `IF(${c}${n}>=70,"C","D")),`
-                        + `IF(${c}${n}>=90,"A",IF(${c}${n}>=80,"B",IF(${c}${n}>=70,"C","D"))))`,
+                        +   `IF(ROUND(${c}${n},0)>=80,"B",IF(ROUND(${c}${n},0)>=60,"C","D")),`
+                        +   `IF(ROUND(${c}${n},0)>=60,"C","D")),`
+                        + `IF(ROUND(${c}${n},0)>=90,"A",IF(ROUND(${c}${n},0)>=80,"B",IF(ROUND(${c}${n},0)>=60,"C","D"))))`,
                 durum: (n, say, sor, sariVar) => `IF(${say}${n}=0,"✅ Yeşil",`
                         + `IF(${sor}${n}="Müşteri","🔵 Müşteri Kaynaklı – Puan Etkilenmez",`
                         + `IF(OR(${sor}${n}="İç",${sor}${n}="İç/Ultech"),"🟡 İç Kaynaklı – Puan Etkilenmez",`
@@ -19676,14 +19681,17 @@ function sinifTavaniSebepIki(s){
                         + `+IF(AND(AG${n}>0,AH${n}="Tedarikçi"),MIN(AG${n}*15,25),0)`
                         + `+IF(AND(AD${n}="Evet",AE${n}="Hayır"),5,0))`,
                 dtp:  n => `MAX(0,V${n}+AJ${n})`,
-                risk: n => `IF(OR(AK${n}<70,AND(X${n}>0,Y${n}="Tedarikçi"),AND(AG${n}>0,AH${n}="Tedarikçi")),`
+                risk: n => `IF(OR(AK${n}<60,AND(X${n}>0,Y${n}="Tedarikçi"),AND(AG${n}>0,AH${n}="Tedarikçi")),`
                         + `"🔴 HIGH – Kritik Tedarikçi",`
-                        + `IF(OR(AK${n}<90,AND(H${n}>0,I${n}>H${n}),AND(AA${n}>0,AB${n}="Tedarikçi"),`
+                        + `IF(OR(AK${n}<90,${_tavanVar(n)},AND(H${n}>0,I${n}>H${n}),AND(AA${n}>0,AB${n}="Tedarikçi"),`
                         + `AND(AD${n}="Evet",AE${n}="Hayır")),"🟠 MEDIUM – İyileştirme Gerekli",`
                         + `"🟢 LOW – Stabil Tedarikçi"))`
             };
 
             // Veri satırlarını ekle
+            // altPuanlariTazele ile aynı: kayıtlı hedef (storage) varsa o, yoksa satırdaki değer
+            const _hedef = (fn, ad, v) => { let h = null; try { h = fn(ad); } catch (e) {} return (h === null || h === undefined || h === '') ? v : h; };
+            const _hataHedefi = r => { const n = Number(_hedef(loadHataHedefiFromStorage, r.name, r.hataHedefi)); return isNaN(n) ? 2 : n; };
             dataToExport.forEach((r, i) => {
                 const belgeler = [];
                 if (r.iatf) belgeler.push('IATF16949' + (r.certExpiryDates?.iatf ? ` (${new Date(r.certExpiryDates.iatf).toLocaleDateString('tr-TR')})` : ''));
@@ -19713,14 +19721,15 @@ function sinifTavaniSebepIki(s){
                     docText,
                     (+r.totalSevk || 0),
                     (+r.totalIade || 0),
-                    (+r.ppmTarget || 1000),                      // H (uygulamadaki varsayılan)
+                    (+_hedef(loadPPMTargetFromStorage, r.name, r.ppmTarget) || 1000),   // H — ekranla aynı kaynak (kayıtlı hedef önce)
                     { formula: XF.ppm(XR) },                     // I
                     { formula: XF.ppmPuan(XR) },                 // J
-                    (+r.hataHedefi || 2),                        // K (uygulamadaki varsayılan)
+                    _hataHedefi(r),                              // K — ekranla aynı kaynak (kayıtlı hedef önce)
                     (+r.totalHata || 0),
                     { formula: XF.hataPuan(XR) },                // M
                     belgeText,
-                    { formula: XF.kbp(XR) },                     // O — belgelerden türetilir (0–100, elle değiştirilebilir)
+                    (Number.isFinite(+r.kalitePuan) && r.kalitePuan !== '' && r.kalitePuan != null)
+                        ? +r.kalitePuan : { formula: XF.kbp(XR) },  // O — ekrandaki Kalite Belge Puanı; yoksa belgelerden
                     (+r.vdaPuan || 0),                           // P
                     (+r.talepEdilen8D || 0),
                     (+r.cevaplanan8D || 0),

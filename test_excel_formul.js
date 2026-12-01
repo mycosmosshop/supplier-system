@@ -14,7 +14,10 @@ function blok(bas, son) {
 const XF = new Function(blok('const _tavanVar =', '\n            };') + '};\nreturn XF;')();
 const app = new Function(
   'getSupplierCategory',
-  blok('const _SINIF_SIRA', '\n        function _reloadCategoryMap') +
+  blok('const _SINIF_SIRA', '\n') + '\n' +   // sinif sirasi; aradaki Supabase kodu alinmaz
+  blok('function sinifTavaniSebepIki(', '\n        // ── Firma kategorisi') +
+  'function loadPPMTargetFromStorage(){ return null; }\nfunction loadHataHedefiFromStorage(){ return null; }\n' +
+  blok('function altPuanlariTazele(', '\n        function recalculateSupplierScore') +   // PPM/hata alt puanları HTML'den
   blok('function recalculateSupplierScore(', '\n        function analyzeData') +
   blok('function computeIatfFields(', '\n        function saveSupplierIatfData') +
   blok('var _icMi = function', '\n') + '\n' +   // 'Ic'/'Ic-Ultech' ayrimi HTML'den
@@ -29,6 +32,7 @@ const F = {
   AND: (...a) => a.every(Boolean), OR: (...a) => a.some(Boolean),
   MIN: (...a) => Math.min(...a), MAX: (...a) => Math.max(...a),
   ROUNDDOWN: (n, d) => Math.floor(n * 10 ** d) / 10 ** d,
+  ROUND: (n, d) => Math.round(n * 10 ** d) / 10 ** d,
   SEARCH: (ara, ic) => { const i = String(ic).toUpperCase().indexOf(String(ara).toUpperCase()); return i < 0 ? HATA : i + 1; },
   ISERROR: v => v === HATA, ISNUMBER: v => typeof v === 'number',
   RIGHT: (v, n) => String(v).slice(-(n || 1))
@@ -44,6 +48,8 @@ function excel(formul, satir) {
 
 // --- test verisi: farkli senaryolar ---
 const ornekler = [
+  { ad: 'denetimsiz, C bandi (60-79)', name: 'C1', totalSevk: 100000, totalIade: 110, ppmTarget: 1000, hataHedefi: 2, totalHata: 8, kalitePuan: 70, vdaPuan: 0, talepEdilen8D: 2, cevaplanan8D: 1, terminPuan: 80, tamamlanmaPuan: 90, iatf: 0, iso9001: 1 },
+  { ad: 'denetimsiz, hata hedefi asan (Safas benzeri)', name: 'S1', totalSevk: 16169, totalIade: 15.5, ppmTarget: 10000, hataHedefi: 4, totalHata: 11, kalitePuan: 70, vdaPuan: 0, talepEdilen8D: 0, cevaplanan8D: 0, terminPuan: 98.9, tamamlanmaPuan: 100, iatf: 0, iso9001: 1 },
   { ad: 'denetimli, temiz', name: 'X', totalSevk: 500000, totalIade: 300, ppmTarget: 1000, hataHedefi: 2, totalHata: 1, kalitePuan: 100, vdaPuan: 88, talepEdilen8D: 0, cevaplanan8D: 0, terminPuan: 89.6, tamamlanmaPuan: 88.4, iatf: 1, iso9001: 1 },
   { ad: 'denetimsiz, hedef asan', name: 'Y', totalSevk: 200000, totalIade: 900, ppmTarget: 1000, hataHedefi: 2, totalHata: 6, kalitePuan: 70, vdaPuan: 0, talepEdilen8D: 4, cevaplanan8D: 2, terminPuan: 77.4, tamamlanmaPuan: 85.6, iatf: 0, iso9001: 1 },
   { ad: 'sifir sevk / sifir hata', name: 'Z', totalSevk: 0, totalIade: 0, ppmTarget: 1000, hataHedefi: 2, totalHata: 0, kalitePuan: 80, vdaPuan: 0, talepEdilen8D: 0, cevaplanan8D: 0, terminPuan: 100, tamamlanmaPuan: 100, iatf: 0, iso9001: 1, iso14001: 1, iso45001: 1 },
@@ -89,7 +95,7 @@ for (const o of ornekler) {
   S.AL = excel(XF.sinif(10, 'AK'), S); S.AM = excel(XF.risk(10), S);
   const durumM = excel(XF.durum(10, 'X', 'Y', 1), S);
   const durumS = excel(XF.durum(10, 'AG', 'AH', 0), S);
-  const tdpApp = Math.floor(r.tedarikcipuani * 1000) / 10;
+  const tdpApp = Math.round(r.tedarikcipuani * 1000) / 10;   // Excel ROUND(...,1)
 
   const kars = [
     ['PPM',               S.I,  r.ppm],
