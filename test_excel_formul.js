@@ -90,7 +90,7 @@ for (const o of ornekler) {
   S.I  = excel(XF.ppm(10), S);         S.J  = excel(XF.ppmPuan(10), S);
   S.O  = excel(XF.kbp(10), S);         // Kalite Belge Puani belgelerden turetilir
   S.M  = excel(XF.hataPuan(10), S);    S.S  = excel(XF.donus8D(10), S);
-  S.V  = excel(XF.tdp(10), S);         S.W  = excel(XF.sinif(10, 'V'), S);
+  S.V  = excel(XF.tdp(10), S);         S.W  = excel(XF.sinifHam(10, 'V'), S);   // ekrandaki gibi tavansız
   S.AJ = excel(XF.kesinti(10), S);     S.AK = excel(XF.dtp(10), S);
   S.AL = excel(XF.sinif(10, 'AK'), S); S.AM = excel(XF.risk(10), S);
   const durumM = excel(XF.durum(10, 'X', 'Y', 1), S);
@@ -104,7 +104,7 @@ for (const o of ornekler) {
     ['8D Donus',          S.S,  r.donusOrani8D],
     ['Kalite Belge Puani', S.O, o.kalitePuan],
     ['TDP',               S.V,  tdpApp],
-    ['Sinif',             String(S.W).replace('⚠ ', ''), r.tedarikcisınıfı],
+    ['Sinif (tavansiz)',  String(S.W).replace('⚠ ', ''), (y => y >= 90 ? 'A' : y >= 80 ? 'B' : y >= 60 ? 'C' : 'D')(Math.round(r.tedarikcipuani * 100))],
     ['Sinif uyarisi',     String(S.W).startsWith('⚠'), !!r.sinifTavaniNot],
     ['IATF kesinti',      S.AJ, r.iatfDuzeltme],
     ['Duzeltilmis puan',  S.AK, Math.max(0, tdpApp + r.iatfDuzeltme)],
